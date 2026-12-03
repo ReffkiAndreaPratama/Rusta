@@ -310,3 +310,275 @@ fn service_container() {
 // unused import guard
 #[allow(dead_code)]
 fn _row(_r: Row) {}
+
+// ---------- authorization / roles ----------
+
+#[allow(dead_code)]
+struct Member {
+    id: String,
+    roles: Vec<String>,
+    permissions: Vec<String>,
+}
+impl rusta::auth::Authenticatable for Member {
+    fn auth_id(&self) -> String {
+        self.id.clone()
+    }
+    fn roles(&self) -> Vec<String> {
+        self.roles.clone()
+    }
+    fn permissions(&self) -> Vec<String> {
+        self.permissions.clone()
+    }
+}
+
+#[test]
+fn roles_and_permissions() {
+    let mut app = App::new();
+    app.set_db(Database::memory());
+    app.routes(|r| {
+        r.get("/who", |req| {
+            let ctx = rusta::authorization::context_from(&req);
+            rusta::http::Json(serde_json::json!({
+                "check": rusta::auth::Auth::check(&req),
+                "is_admin": rusta::auth::Auth::is_admin(&req),
+                "roles": ctx.roles,
+            }))
+        });
+        r.get("/admin", |req| {
+            if rusta::auth::Auth::has_role(&req, "admin") {
+                Response::html("admin")
+            } else {
+                Response::error(403, "no")
+            }
+        });
+    });
+    let app = app.arc();
+
+    // gate
+    app.gate.define("update-post", |ctx, _| {
+        ctx.has_permission("posts.update") || ctx.has_role("admin")
+    });
+    let admin = rusta::authorization::AuthContext {
+        user_id: Some("1".into()),
+        roles: vec!["admin".into()],
+        ..Default::default()
+    };
+    assert!(app
+        .gate
+        .allows(&admin, "update-post", &serde_json::Value::Null));
+    let guest = rusta::authorization::AuthContext::guest();
+    assert!(app
+        .gate
+        .denies(&guest, "update-post", &serde_json::Value::Null));
+    assert!(guest.has_permission("x") == false);
+    assert!(admin.has_permission("anything")); // admin implies all
+    assert!(rusta::authorization::wildcard_match(
+        "users.*",
+        "users.delete"
+    ));
+
+    // login user with roles + check via request
+    let tc = TestCase::new(app.clone());
+    // simulate logged-in admin by manually constructing request attributes isn't via TestCase; use session:
+    // simpler: gate already tested. test guest 403:
+    tc.get("/admin").assert_status(403);
+}
+
+#[test]
+fn password_reset_tokens() {
+    let db = Database::memory();
+    let token = rusta::password_reset::create_token(&db, "a@b.com");
+    assert!(rusta::password_reset::verify_token(&db, "a@b.com", &token));
+    assert!(!rusta::password_reset::verify_token(
+        &db, "a@b.com", "wrong"
+    ));
+    assert!(!rusta::password_reset::verify_token(&db, "x@y.com", &token));
+
+    let ok =
+        rusta::password_reset::reset(&db, "a@b.com", &token, "newsecret", |_email, _pw| Ok(()));
+    assert!(ok.is_ok());
+    // token consumed
+    assert!(!rusta::password_reset::verify_token(&db, "a@b.com", &token));
+}
+
+#[test]
+fn email_verification_tokens() {
+    let db = Database::memory();
+    let token = rusta::email_verification::create_verification(&db, "a@b.com");
+    assert!(rusta::email_verification::verify(&db, "a@b.com", &token));
+    assert!(!rusta::email_verification::verify(&db, "a@b.com", &token)); // consumed
+}
+
+#[test]
+fn authenticatable_roles() {
+    use rusta::auth::Authenticatable;
+    let m = Member {
+        id: "1".into(),
+        roles: vec!["editor".into()],
+        permissions: vec!["posts.create".into()],
+    };
+    assert!(m.roles().contains(&"editor".to_string()));
+    assert!(m.permissions().contains(&"posts.create".to_string()));
+    assert_eq!(m.auth_id(), "1");
+}
+
+// ---------- soft deletes / relations ----------
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Post {
+    id: Option<i64>,
+    user_id: Option<i64>,
+    title: String,
+    deleted_at: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+impl rusta::orm::Model for Post {
+    fn table_name() -> &'static str {
+        "posts"
+    }
+    fn id(&self) -> Option<String> {
+        self.id.map(|i| i.to_string())
+    }
+    fn set_id(&mut self, id: &str) {
+        self.id = id.parse().ok();
+    }
+    fn soft_deletes() -> bool {
+        true
+    }
+}
+
+#[test]
+fn soft_deletes() {
+    let db = Database::memory();
+    rusta::orm::set_global_db(db.clone());
+    rusta::orm::Schema::create(&db, "posts", |t| {
+        t.id();
+        t.integer("user_id").nullable();
+        t.string("title");
+        t.timestamp("deleted_at").nullable();
+        t.timestamps();
+    });
+    let mut p = Post {
+        title: "hello".into(),
+        ..Default::default()
+    };
+    p.save();
+    assert_eq!(Post::count(), 1);
+    p.delete();
+    assert_eq!(Post::count(), 0); // hidden
+    assert_eq!(Post::with_trashed().count(), 1);
+    assert_eq!(Post::only_trashed().count(), 1);
+    p.restore();
+    assert_eq!(Post::count(), 1);
+    p.delete();
+    p.force_delete();
+    assert_eq!(Post::with_trashed().count(), 0);
+}
+
+#[test]
+fn relations() {
+    let db = Database::memory();
+    rusta::orm::set_global_db(db.clone());
+    rusta::orm::Schema::create(&db, "users", |t| {
+        t.id();
+        t.string("name");
+    });
+    rusta::orm::Schema::create(&db, "posts", |t| {
+        t.id();
+        t.integer("user_id").nullable();
+        t.string("title");
+        t.timestamp("deleted_at").nullable();
+        t.timestamps();
+    });
+    // user
+    let mut u = User {
+        name: "A".into(),
+        email: "a@x".into(),
+        ..Default::default()
+    };
+    u.save();
+    let uid = u.id.unwrap();
+    let mut p = Post {
+        user_id: Some(uid),
+        title: "t".into(),
+        ..Default::default()
+    };
+    p.save();
+    let posts: Vec<Post> = rusta::orm::has_many::<User, Post>(&u, "user_id");
+    assert_eq!(posts.len(), 1);
+    let owner: Option<User> = rusta::orm::belongs_to::<Post, User>(&p, "user_id");
+    assert_eq!(owner.unwrap().name, "A");
+}
+
+// ---------- notifications ----------
+
+struct WelcomeMail;
+impl rusta::notifications::Notification for WelcomeMail {
+    fn channels(&self) -> Vec<String> {
+        vec!["mail".into(), "database".into()]
+    }
+    fn to_mail(&self, _n: &dyn rusta::notifications::Notifiable) -> rusta::mail::Mail {
+        rusta::mail::Mail::new().subject("Welcome").text("hi")
+    }
+    fn to_database(&self, _n: &dyn rusta::notifications::Notifiable) -> serde_json::Value {
+        serde_json::json!({"msg":"welcome"})
+    }
+}
+
+struct Recipient;
+impl rusta::notifications::Notifiable for Recipient {
+    fn notifiable_id(&self) -> String {
+        "1".into()
+    }
+    fn route_email(&self) -> Option<String> {
+        Some("a@b.com".into())
+    }
+}
+
+#[test]
+fn notifications() {
+    let db = Database::memory();
+    let mailer = rusta::mail::NullMailer;
+    rusta::notifications::send(&db, &mailer, &Recipient, &WelcomeMail).unwrap();
+    assert_eq!(rusta::notifications::unread_count(&db, "1"), 1);
+}
+
+// ---------- seeder + resource ----------
+
+#[test]
+fn seeder_runs() {
+    let db = Database::memory();
+    let db_arc = db.clone();
+    rusta::orm::set_global_db(db.clone());
+    rusta::orm::Schema::create(&db, "users", |t| {
+        t.id();
+        t.string("name");
+    });
+    let seeders: Vec<Box<dyn rusta::seeder::Seeder>> =
+        vec![Box::new(rusta::seeder::FnSeeder(move |d| {
+            let mut r = rusta::orm::Row::new();
+            r.insert("name".into(), "seed".into());
+            d.insert("users", r);
+        }))];
+    let ran = rusta::seeder::seed(&db_arc, &seeders);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(db.count("users"), 1);
+}
+
+struct UserResource(rusta::serde_json::Value);
+impl rusta::resource::JsonResource for UserResource {
+    fn to_json(&self) -> rusta::serde_json::Value {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn api_resource() {
+    use rusta::resource::JsonResource;
+    let r = UserResource(serde_json::json!({"name":"x"}));
+    assert_eq!(r.to_json()["name"], "x");
+    let coll =
+        rusta::resource::ResourceCollection::new(vec![UserResource(serde_json::json!({"a":1}))]);
+    assert_eq!(coll.to_json()["data"].as_array().unwrap().len(), 1);
+}

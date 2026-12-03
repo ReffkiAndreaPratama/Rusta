@@ -22,21 +22,27 @@
 
 pub mod app;
 pub mod auth;
+pub mod authorization;
 pub mod cache;
 pub mod cli;
 pub mod config;
 pub mod container;
 pub mod csrf;
+pub mod email_verification;
 pub mod events;
 pub mod hashing;
 pub mod http;
 pub mod logging;
 pub mod mail;
 pub mod middleware;
+pub mod notifications;
 pub mod orm;
+pub mod password_reset;
 pub mod queue;
+pub mod resource;
 pub mod routing;
 pub mod scheduler;
+pub mod seeder;
 pub mod session;
 pub mod testing;
 pub mod validation;

@@ -6,10 +6,12 @@
 
 pub mod migration;
 pub mod model;
+pub mod relations;
 pub mod schema;
 
 pub use migration::{Migration, Migrator};
 pub use model::Model;
+pub use relations::{belongs_to, belongs_to_many, has_many, has_one};
 pub use schema::{Blueprint, Column, Schema};
 
 use std::collections::BTreeMap;
@@ -226,16 +228,24 @@ pub fn values_equal(a: &serde_json::Value, b: &serde_json::Value) -> bool {
 
 // ---------- Global DB ----------
 
-static DB: OnceLock<Arc<Database>> = OnceLock::new();
+static DB: OnceLock<std::sync::RwLock<Option<Arc<Database>>>> = OnceLock::new();
+
+fn db_lock() -> &'static std::sync::RwLock<Option<Arc<Database>>> {
+    DB.get_or_init(|| std::sync::RwLock::new(None))
+}
 
 /// Set the global database (called by `App`).
 pub fn set_global_db(db: Arc<Database>) {
-    let _ = DB.set(db);
+    *db_lock().write().unwrap() = Some(db);
 }
 
 /// Global database handle.
 pub fn db() -> Arc<Database> {
-    DB.get().cloned().unwrap_or_else(Database::memory)
+    db_lock()
+        .read()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(Database::memory)
 }
 
 /// Start a query on `table` using the global DB.

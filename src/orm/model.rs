@@ -50,9 +50,29 @@ pub trait Model: Sized + Send + Sync + Serialize + serde::de::DeserializeOwned +
         }
     }
 
-    /// Start a query.
+    /// Whether this model uses soft deletes (`deleted_at`). Default false.
+    fn soft_deletes() -> bool {
+        false
+    }
+
+    /// Start a query (excludes soft-deleted by default).
     fn query() -> QueryBuilder {
+        let q = crate::orm::table(Self::table_name());
+        if Self::soft_deletes() {
+            q.where_null("deleted_at")
+        } else {
+            q
+        }
+    }
+
+    /// Query including soft-deleted rows.
+    fn with_trashed() -> QueryBuilder {
         crate::orm::table(Self::table_name())
+    }
+
+    /// Query only soft-deleted rows.
+    fn only_trashed() -> QueryBuilder {
+        crate::orm::table(Self::table_name()).where_not_null("deleted_at")
     }
 
     fn all() -> Vec<Self> {
@@ -156,7 +176,7 @@ pub trait Model: Sized + Send + Sync + Serialize + serde::de::DeserializeOwned +
         }
     }
 
-    /// Delete this model. Returns success.
+    /// Delete this model. Returns success. Uses soft delete if `soft_deletes()`.
     fn delete(&self) -> bool {
         match self.id() {
             Some(id) => {
@@ -164,7 +184,44 @@ pub trait Model: Sized + Send + Sync + Serialize + serde::de::DeserializeOwned +
                     .parse::<i64>()
                     .map(serde_json::Value::from)
                     .unwrap_or_else(|_| id.clone().into());
+                if Self::soft_deletes() {
+                    let ts = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                    let mut changes = Row::new();
+                    changes.insert("deleted_at".into(), ts.into());
+                    db().update_where(Self::table_name(), Self::primary_key(), &id_val, changes) > 0
+                } else {
+                    db().delete_where(Self::table_name(), Self::primary_key(), &id_val) > 0
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// Permanently delete (bypass soft delete).
+    fn force_delete(&self) -> bool {
+        match self.id() {
+            Some(id) => {
+                let id_val: serde_json::Value = id
+                    .parse::<i64>()
+                    .map(serde_json::Value::from)
+                    .unwrap_or_else(|_| id.clone().into());
                 db().delete_where(Self::table_name(), Self::primary_key(), &id_val) > 0
+            }
+            None => false,
+        }
+    }
+
+    /// Restore a soft-deleted model.
+    fn restore(&self) -> bool {
+        match self.id() {
+            Some(id) => {
+                let id_val: serde_json::Value = id
+                    .parse::<i64>()
+                    .map(serde_json::Value::from)
+                    .unwrap_or_else(|_| id.clone().into());
+                let mut changes = Row::new();
+                changes.insert("deleted_at".into(), serde_json::Value::Null);
+                db().update_where(Self::table_name(), Self::primary_key(), &id_val, changes) > 0
             }
             None => false,
         }

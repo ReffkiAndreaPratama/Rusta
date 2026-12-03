@@ -315,3 +315,59 @@ impl Middleware for ForceHttps {
         "ForceHttps"
     }
 }
+
+/// Require a role (403 otherwise).
+pub struct RequireRole(pub Vec<String>);
+impl Middleware for RequireRole {
+    fn handle(&self, req: Request, next: Next) -> Response {
+        let ctx = crate::authorization::context_from(&req);
+        if self.0.iter().any(|r| ctx.has_role(r)) {
+            next(req)
+        } else {
+            Response::error(
+                crate::http::status::FORBIDDEN,
+                "This action is unauthorized.",
+            )
+        }
+    }
+    fn name(&self) -> &str {
+        "RequireRole"
+    }
+}
+
+/// Require a permission (403 otherwise).
+pub struct RequirePermission(pub Vec<String>);
+impl Middleware for RequirePermission {
+    fn handle(&self, req: Request, next: Next) -> Response {
+        let ctx = crate::authorization::context_from(&req);
+        if self.0.iter().any(|p| ctx.has_permission(p)) {
+            next(req)
+        } else {
+            Response::error(
+                crate::http::status::FORBIDDEN,
+                "This action is unauthorized.",
+            )
+        }
+    }
+    fn name(&self) -> &str {
+        "RequirePermission"
+    }
+}
+
+/// Require a Gate ability.
+pub struct Authorize(pub String);
+impl Middleware for Authorize {
+    fn handle(&self, req: Request, next: Next) -> Response {
+        if crate::authorization::can(&req, &self.0, &serde_json::Value::Null) {
+            next(req)
+        } else {
+            Response::error(
+                crate::http::status::FORBIDDEN,
+                "This action is unauthorized.",
+            )
+        }
+    }
+    fn name(&self) -> &str {
+        "Authorize"
+    }
+}

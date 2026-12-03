@@ -53,6 +53,7 @@ pub fn run_with(app: Arc<App>, args: Vec<String>) -> i32 {
         "make:view" => make_view(rest),
         "make:test" => make_stub(rest, "tests", "Test", TEST_TPL),
         "make:notification" => make_stub(rest, "app/Notifications", "", NOTIFICATION_TPL),
+        "make:auth" | "auth" => make_auth(),
         "key:generate" => {
             println!("APP_KEY={}", crate::hashing::generate_app_key());
             0
@@ -136,7 +137,7 @@ MAKE (scaffolding):
     make:event <name>          make:listener <name>    make:provider <name>
     make:seeder <name>         make:mail <name>        make:request <name>
     make:resource <name>       make:policy <name>      make:view <name>
-    make:test <name>           make:notification <name>
+    make:test <name>           make:notification <name>    make:auth
 
 QUEUE & SCHEDULE:
     queue:work                 Process queued jobs
@@ -612,3 +613,189 @@ fn __NAME__() {
 
 const NOTIFICATION_TPL: &str = r#"pub struct __CLASS__;
 "#;
+
+fn make_auth() -> i32 {
+    let w = |rel: &str, content: &str| {
+        let path = std::path::PathBuf::from(rel);
+        if let Some(par) = path.parent() {
+            let _ = std::fs::create_dir_all(par);
+        }
+        let _ = std::fs::write(path, content);
+    };
+
+    // controllers
+    w(
+        "app/Http/Controllers/Auth/RegisterController.rs",
+        r#"use rusta::http::{Request, Response};
+
+pub struct RegisterController;
+
+impl RegisterController {
+    pub fn show(_req: Request) -> Response { rusta::view::view("auth.register", Default::default()).into_response() }
+
+    pub fn register(req: Request) -> Response {
+        let data = req.all();
+        let rules = [("name", "required|min:2"), ("email", "required|email"), ("password", "required|min:8|confirmed")];
+        if let Err(e) = rusta::validation::validate(&data, &rules) { return e.into_response(); }
+        // insert user; hash password
+        let mut row = rusta::orm::Row::new();
+        row.insert("name".into(), data["name"].clone().into());
+        row.insert("email".into(), data["email"].clone().into());
+        row.insert("password".into(), rusta::auth::Auth::hash_password(&data["password"]).into());
+        row.insert("role".into(), "user".into());
+        let id = rusta::orm::db().insert("users", row);
+        // login
+        let uid = match &id { serde_json::Value::Number(n)=>n.to_string(), serde_json::Value::String(s)=>s.clone(), _=>String::new() };
+        rusta::auth::Auth::login(&req, &uid);
+        Response::redirect("/home")
+    }
+}
+"#,
+    );
+    w(
+        "app/Http/Controllers/Auth/LoginController.rs",
+        r#"use rusta::http::{Request, Response};
+
+pub struct LoginController;
+
+impl LoginController {
+    pub fn show(_req: Request) -> Response { rusta::view::view("auth.login", Default::default()).into_response() }
+
+    pub fn login(req: Request) -> Response {
+        let email = req.input("email").unwrap_or_default();
+        let password = req.input("password").unwrap_or_default();
+        let user = rusta::orm::table("users").where_eq("email", email.clone()).first();
+        let ok = user.as_ref().and_then(|u| u.get("password").and_then(|p| p.as_str()))
+            .map(|hash| rusta::auth::Auth::verify_password(&password, hash)).unwrap_or(false);
+        if ok {
+            let uid = user.unwrap().get("id").map(|v| match v { serde_json::Value::Number(n)=>n.to_string(), serde_json::Value::String(s)=>s.clone(), _=>String::new() }).unwrap_or_default();
+            let role = user.unwrap().get("role").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+            rusta::auth::Auth::login_with_roles(&req, &uid, vec![role]);
+            Response::redirect("/home")
+        } else {
+            Response::redirect("/login").header("x-auth-error", "invalid credentials")
+        }
+    }
+
+    pub fn logout(req: Request) -> Response { rusta::auth::Auth::logout(&req); Response::redirect("/login") }
+}
+"#,
+    );
+    w(
+        "app/Http/Controllers/Auth/ForgotPasswordController.rs",
+        r#"use rusta::http::{Request, Response};
+
+pub struct ForgotPasswordController;
+
+impl ForgotPasswordController {
+    pub fn show(_req: Request) -> Response { rusta::view::view("auth.forgot-password", Default::default()).into_response() }
+
+    pub fn send(req: Request) -> Response {
+        let email = req.input("email").unwrap_or_default();
+        let app = req.app();
+        if let Some(app) = app {
+            let _ = rusta::password_reset::send_reset_link(&app.db, &*app.mailer(), &email, "http://localhost:8000/reset-password");
+        }
+        Response::redirect("/forgot-password").header("x-status", "sent")
+    }
+}
+"#,
+    );
+    w(
+        "app/Http/Controllers/Auth/ResetPasswordController.rs",
+        r#"use rusta::http::{Request, Response};
+
+pub struct ResetPasswordController;
+
+impl ResetPasswordController {
+    pub fn show(_req: Request) -> Response { rusta::view::view("auth.reset-password", Default::default()).into_response() }
+
+    pub fn reset(req: Request) -> Response {
+        let email = req.input("email").unwrap_or_default();
+        let token = req.input("token").unwrap_or_default();
+        let password = req.input("password").unwrap_or_default();
+        let app = req.app();
+        let db = app.map(|a| a.db.clone()).unwrap_or_else(rusta::orm::Database::memory);
+        match rusta::password_reset::reset(&db, &email, &token, &password, |email, new_pw| {
+            let hash = rusta::password_reset::hash_new_password(new_pw);
+            let _ = rusta::orm::db().update_where("users", "email", &email.into(), { let mut r=rusta::orm::Row::new(); r.insert("password".into(), hash.into()); r });
+            Ok(())
+        }) {
+            Ok(()) => Response::redirect("/login"),
+            Err(_) => Response::redirect("/reset-password").header("x-error", "invalid token"),
+        }
+    }
+}
+"#,
+    );
+    w(
+        "app/Http/Controllers/Auth/VerifyEmailController.rs",
+        r#"use rusta::http::{Request, Response};
+
+pub struct VerifyEmailController;
+
+impl VerifyEmailController {
+    pub fn verify(req: Request) -> Response {
+        let email = req.input("email").unwrap_or_default();
+        let token = req.input("token").unwrap_or_default();
+        let app = req.app();
+        let db = app.map(|a| a.db.clone()).unwrap_or_else(rusta::orm::Database::memory);
+        if rusta::email_verification::verify(&db, &email, &token) {
+            let now = chrono::Utc::now().to_rfc3339();
+            let _ = rusta::orm::db().update_where("users", "email", &email.into(), { let mut r=rusta::orm::Row::new(); r.insert("email_verified_at".into(), now.into()); r });
+            Response::redirect("/home")
+        } else {
+            Response::redirect("/email/verify").header("x-error", "invalid token")
+        }
+    }
+}
+"#,
+    );
+
+    // routes
+    w(
+        "routes/auth.rs",
+        r#"use rusta::routing::Router;
+
+pub fn register(router: &mut Router) {
+    router.get("/register", |req| rusta::http::Response::html("register")).name("register.show");
+    router.post("/register", |req| rusta::http::Response::no_content());
+    router.get("/login", |req| rusta::http::Response::html("login")).name("login.show");
+    router.post("/login", |req| rusta::http::Response::no_content()).name("login");
+    router.post("/logout", |req| rusta::http::Response::no_content()).name("logout");
+    router.get("/forgot-password", |req| rusta::http::Response::html("forgot")).name("password.request");
+    router.post("/forgot-password", |req| rusta::http::Response::no_content()).name("password.email");
+    router.get("/reset-password", |req| rusta::http::Response::html("reset")).name("password.reset");
+    router.post("/reset-password", |req| rusta::http::Response::no_content()).name("password.update");
+    router.get("/email/verify", |req| rusta::http::Response::html("verify")).name("verification.notice");
+    router.get("/email/verify/{id}", |req| rusta::http::Response::no_content()).name("verification.verify");
+}
+"#,
+    );
+
+    // views
+    w("resources/views/auth/login.html", "<form method=\"POST\" action=\"/login\">@csrf<input name=\"email\" type=\"email\"><input name=\"password\" type=\"password\"><button>Login</button></form>\n");
+    w("resources/views/auth/register.html", "<form method=\"POST\" action=\"/register\">@csrf<input name=\"name\"><input name=\"email\" type=\"email\"><input name=\"password\" type=\"password\"><input name=\"password_confirmation\" type=\"password\"><button>Register</button></form>\n");
+    w("resources/views/auth/forgot-password.html", "<form method=\"POST\" action=\"/forgot-password\">@csrf<input name=\"email\" type=\"email\"><button>Send reset link</button></form>\n");
+    w("resources/views/auth/reset-password.html", "<form method=\"POST\" action=\"/reset-password\">@csrf<input type=\"hidden\" name=\"token\" value=\"{{ token }}\"><input name=\"email\" type=\"email\"><input name=\"password\" type=\"password\"><input name=\"password_confirmation\" type=\"password\"><button>Reset</button></form>\n");
+
+    // migration
+    let ts = chrono::Utc::now().format("%Y_%m_%d_%H%M%S");
+    w(
+        &format!("database/migrations/{ts}_create_auth_tables.rs"),
+        r#"pub struct CreateAuthTables;
+
+impl rusta::orm::Migration for CreateAuthTables {
+    fn name(&self) -> &str { "create_auth_tables" }
+    fn up(&self, db: &rusta::orm::Database) {
+        rusta::orm::Schema::create(db, "users", |t| { t.id(); t.string("name"); t.string("email").unique(); t.string("password"); t.string("role").default("user"); t.timestamp("email_verified_at").nullable(); t.string("remember_token").nullable(); t.timestamps(); });
+        rusta::orm::Schema::create(db, "password_resets", |t| { t.string("email"); t.string("token"); t.timestamp("created_at").nullable(); });
+    }
+    fn down(&self, db: &rusta::orm::Database) { rusta::orm::Schema::drop(db, "users"); rusta::orm::Schema::drop(db, "password_resets"); }
+}
+"#,
+    );
+
+    println!("Auth scaffolding created (controllers + routes + views + migration).");
+    0
+}

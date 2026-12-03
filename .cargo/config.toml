@@ -1,0 +1,3 @@
+# Tests share a global database handle; run serially to avoid cross-test races.
+[env]
+RUST_TEST_THREADS = "1"

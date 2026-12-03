@@ -27,19 +27,22 @@ fn main() -> std::io::Result<()> {
 - **Middleware** — global + per-route `handle(req, next)`, built-ins: `Cors`, `LogRequests`, `Throttle`, `Authenticate`, `VerifyCsrfToken`, `StartSession`, `ForceHttps`, `TrimStrings`, `ConvertEmptyStringsToNull`.
 - **Service container** — `bind`, `singleton`, `instance`, `make`, `alias`, `forget`.
 - **Configuration** — `.env` + `.env.local`, `config.get`, `env()`, typed getters.
-- **Eloquent-style ORM** — `Model`, `query()`, `find`, `where_*`, `order_by`, `paginate`, `insert`, `save`, `delete`, `create`, relations-ready, timestamps; **query builder**; **migrations** (`Schema`, `Blueprint`, `Migration`, `Migrator`, `migrate`, `migrate:rollback`, `migrate:fresh`); built-in **JSON document database** + in-memory (no external server).
+- **Eloquent-style ORM** — `Model`, `query()`, `find`, `where_*`, `order_by`, `paginate`, `insert`, `save`, `delete`, `create`, relations-ready, timestamps, **soft deletes**, **relations** (`has_one`, `has_many`, `belongs_to`, `belongs_to_many`, `attach`/`detach`); **query builder**; **migrations** (`Schema`, `Blueprint`, `Migration`, `Migrator`, `migrate`, `migrate:rollback`, `migrate:fresh`); built-in **JSON document database** + in-memory (no external server).
 - **Blade-like templating** — `{{ expr }}` (escaped), `{!! expr !!}` (raw), `{{-- comments --}}`, `@if/@elseif/@else`, `@unless`, `@isset`, `@empty`, `@foreach`, `@for`, `@while`, `@extends`, `@section`, `@yield`, `@include`, `@csrf`, `@method`, `@json`, `@verbatim`, `@json`, dot access, `??`, comparisons.
 - **Validation** — `required`, `nullable`, `string`, `numeric`, `integer`, `boolean`, `email`, `url`, `ip`, `alpha`, `alpha_num`, `alpha_dash`, `min`, `max`, `between`, `size`, `in`, `not_in`, `confirmed`, `same`, `different`, `date`, `regex`, `starts_with`, `ends_with`, `json`, `uuid`, `required_if`, 422 responses.
 - **Sessions** — memory + file drivers, flash, regenerate.
 - **CSRF** — `@csrf`, `_token`, `X-CSRF-TOKEN`, `X-XSRF-TOKEN`, `VerifyCsrfToken`.
-- **Auth** — `Auth::login/logout/check/id`, `attempt`, `Authenticatable`, password verification, personal access tokens.
+- **Auth** — `Auth::login/logout/check/id`, `attempt`, `Authenticatable`, password verification, personal access tokens, **remember-me**, **roles + permissions**, **`Gate` + `Policy`**, `Auth::can/authorize`, `RequireRole`/`RequirePermission`/`Authorize` middleware, **password reset** (`Password::send_reset_link`/`reset`, hashed tokens, TTL), **email verification** (`MustVerifyEmail`, tokens), `make:auth` scaffolding.
 - **Hashing** — PBKDF2-HMAC-SHA256 `hash_password`/`verify_password`, SHA-256, HMAC, `generate_app_key`, secure random.
 - **Events** — `listen`, `dispatch`, `Event`.
+- **Notifications** — `Notification`, `Notifiable`, `mail` + `database` channels, unread, mark-read.
 - **Queues** — `Job`, `dispatch`, `queue:work`, sync + async drivers.
 - **Cache** — memory + file, `get/put/forget/remember/forever/has/increment`, TTL.
 - **Mail** — `Mailable`, `Mailer`, `LogMailer`, `NullMailer`, minimal SMTP.
 - **Scheduler** — 5-field cron, `every_minute`, `hourly`, `daily`, `daily_at`, `weekly`, `monthly`, `schedule:run`.
 - **Logging** — levels, stderr + file.
+- **API resources** — `JsonResource`, `ResourceCollection`, `data`-wrapped responses.
+- **Seeding** — `Seeder`, `db:seed`.
 - **Testing** — `TestCase`, `TestResponse` assertions (`assert_ok`, `assert_status`, `assert_see`, `assert_json`, `assert_redirect`, `assert_header`).
 - **Static files** — serves `public/`, MIME types, traversal protection.
 - **Artisan-style CLI** (`rusta`) — see below.
