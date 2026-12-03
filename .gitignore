@@ -1,0 +1,8 @@
+/target
+.env
+.env.local
+storage/logs/*.log
+storage/framework/cache/*
+storage/framework/sessions/*
+database/database.json
+Cargo.lock

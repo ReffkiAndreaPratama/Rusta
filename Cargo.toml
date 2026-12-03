@@ -1,0 +1,33 @@
+[package]
+name = "rusta"
+version = "0.1.0"
+edition = "2021"
+description = "Rusta — a Laravel-like web framework for Rust. Routing, middleware, service container, Eloquent-style ORM, migrations, Blade-like templating, auth, validation, sessions, queues, events, cache, mail, scheduler, and an Artisan-style CLI."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/rusta-rs/rusta"
+keywords = ["web", "framework", "laravel", "http", "orm"]
+categories = ["web-programming::http-server", "web-programming::framework"]
+
+[lib]
+name = "rusta"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rusta"
+path = "src/bin/rusta.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = "0.12"
+rand = "0.8"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
